@@ -1,0 +1,779 @@
+import {
+	IExecuteFunctions,
+	INodeExecutionData,
+	INodeType,
+	INodeTypeDescription,
+	IDataObject,
+	NodeOperationError,
+	IRequestOptions,
+} from 'n8n-workflow';
+
+export class MaiaRouter implements INodeType {
+	description: INodeTypeDescription = {
+		displayName: 'Maia Router',
+		name: 'maiaRouter',
+		icon: 'file:maiaRouter.svg',
+		group: ['transform'],
+		version: 1,
+		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
+		description: 'Interact with Maia Router API for AI model routing',
+		defaults: {
+			name: 'Maia Router',
+		},
+		inputs: ['main'],
+		outputs: ['main'],
+		credentials: [
+			{
+				name: 'maiaRouterApi',
+				required: true,
+			},
+		],
+		requestDefaults: {
+			baseURL: 'https://router.maia.id/api/v1',
+			headers: {
+				Accept: 'application/json',
+				'Content-Type': 'application/json',
+			},
+		},
+		properties: [
+			{
+				displayName: 'Resource',
+				name: 'resource',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Chat',
+						value: 'chat',
+					},
+					{
+						name: 'Audio',
+						value: 'audio',
+					},
+				],
+				default: 'chat',
+			},
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: {
+					show: {
+						resource: ['chat'],
+					},
+				},
+				options: [
+					{
+						name: 'Message a model',
+						value: 'messageModel',
+						action: 'Message a model',
+						description: 'Generate a response using AI models',
+						routing: {
+							request: {
+								method: 'POST',
+								url: '/chat/completions',
+							},
+						},
+					},
+				],
+				default: 'messageModel',
+			},
+			// Audio Operations
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+					},
+				},
+				options: [
+					{
+						name: 'Text to Speech',
+						value: 'textToSpeech',
+						action: 'Convert text to speech',
+						description: 'Generate audio from text using AI voice models',
+					},
+					{
+						name: 'Transcribe',
+						value: 'transcribe',
+						action: 'Transcribe audio to text',
+						description: 'Convert audio to text using speech recognition',
+					},
+				],
+				default: 'textToSpeech',
+			},
+			{
+				displayName: 'Model',
+				name: 'model',
+				type: 'string',
+				displayOptions: {
+					show: {
+						resource: ['chat'],
+						operation: ['messageModel'],
+					},
+				},
+				default: 'maia/gemini-2.5-flash',
+				required: true,
+				description: 'ID of the model to use (e.g., maia/gemini-2.5-flash)',
+			},
+			{
+				displayName: 'Messages',
+				name: 'messages',
+				type: 'fixedCollection',
+				typeOptions: {
+					multipleValues: true,
+				},
+				displayOptions: {
+					show: {
+						resource: ['chat'],
+						operation: ['messageModel'],
+					},
+				},
+				default: {},
+				placeholder: 'Add Message',
+				options: [
+					{
+						name: 'messageValues',
+						displayName: 'Message',
+						values: [
+							{
+								displayName: 'Role',
+								name: 'role',
+								type: 'options',
+								options: [
+									{
+										name: 'System',
+										value: 'system',
+									},
+									{
+										name: 'User',
+										value: 'user',
+									},
+									{
+										name: 'Assistant',
+										value: 'assistant',
+									},
+								],
+								default: 'user',
+								description: 'The role of the message sender',
+							},
+							{
+								displayName: 'Content',
+								name: 'content',
+								type: 'string',
+								typeOptions: {
+									rows: 4,
+								},
+								default: '',
+								description: 'The content of the message',
+							},
+						],
+					},
+				],
+				description: 'Messages to send to the model',
+			},
+			{
+				displayName: 'Additional Fields',
+				name: 'additionalFields',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
+				displayOptions: {
+					show: {
+						resource: ['chat'],
+						operation: ['messageModel'],
+					},
+				},
+				options: [
+					{
+						displayName: 'Temperature',
+						name: 'temperature',
+						type: 'number',
+						typeOptions: {
+							minValue: 0,
+							maxValue: 2,
+							numberPrecision: 2,
+						},
+						default: 1,
+						description: 'Controls randomness. Lower is more deterministic, higher is more random.',
+					},
+					{
+						displayName: 'Max Tokens',
+						name: 'max_tokens',
+						type: 'number',
+						default: 1000,
+						description: 'Maximum number of tokens to generate',
+					},
+					{
+						displayName: 'Top P',
+						name: 'top_p',
+						type: 'number',
+						typeOptions: {
+							minValue: 0,
+							maxValue: 1,
+							numberPrecision: 2,
+						},
+						default: 1,
+						description: 'Nucleus sampling parameter',
+					},
+					{
+						displayName: 'Stream',
+						name: 'stream',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to stream back partial progress',
+					},
+					{
+						displayName: 'Stop Sequences',
+						name: 'stop',
+						type: 'string',
+						default: '',
+						description: 'Up to 4 sequences where the API will stop generating (comma-separated)',
+					},
+					{
+						displayName: 'Presence Penalty',
+						name: 'presence_penalty',
+						type: 'number',
+						typeOptions: {
+							minValue: -2,
+							maxValue: 2,
+							numberPrecision: 2,
+						},
+						default: 0,
+						description: 'Penalty for new tokens based on whether they appear in the text so far',
+					},
+					{
+						displayName: 'Frequency Penalty',
+						name: 'frequency_penalty',
+						type: 'number',
+						typeOptions: {
+							minValue: -2,
+							maxValue: 2,
+							numberPrecision: 2,
+						},
+						default: 0,
+						description: 'Penalty for new tokens based on their existing frequency in the text',
+					},
+				],
+			},
+			// Text to Speech Parameters
+			{
+				displayName: 'Model',
+				name: 'ttsModel',
+				type: 'string',
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['textToSpeech'],
+					},
+				},
+				default: 'openai/gpt-4o-mini-tts',
+				required: true,
+				description: 'ID of the TTS model to use (e.g., maia/tts-1, maia/tts-1-hd)',
+			},
+			{
+				displayName: 'Input Text',
+				name: 'input',
+				type: 'string',
+				typeOptions: {
+					rows: 4,
+				},
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['textToSpeech'],
+					},
+				},
+				default: '',
+				required: true,
+				description: 'The text to generate audio for. Maximum length is 4096 characters.',
+			},
+			{
+				displayName: 'Voice',
+				name: 'voice',
+				type: 'options',
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['textToSpeech'],
+					},
+				},
+				options: [
+					{
+						name: 'Alloy',
+						value: 'alloy',
+					},
+					{
+						name: 'Echo',
+						value: 'echo',
+					},
+					{
+						name: 'Fable',
+						value: 'fable',
+					},
+					{
+						name: 'Onyx',
+						value: 'onyx',
+					},
+					{
+						name: 'Nova',
+						value: 'nova',
+					},
+					{
+						name: 'Shimmer',
+						value: 'shimmer',
+					},
+				],
+				default: 'alloy',
+				required: true,
+				description: 'The voice to use for audio generation',
+			},
+			{
+				displayName: 'Additional Fields',
+				name: 'ttsAdditionalFields',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['textToSpeech'],
+					},
+				},
+				options: [
+					{
+						displayName: 'Response Format',
+						name: 'response_format',
+						type: 'options',
+						options: [
+							{
+								name: 'MP3',
+								value: 'mp3',
+							},
+							{
+								name: 'OPUS',
+								value: 'opus',
+							},
+							{
+								name: 'AAC',
+								value: 'aac',
+							},
+							{
+								name: 'FLAC',
+								value: 'flac',
+							},
+							{
+								name: 'WAV',
+								value: 'wav',
+							},
+							{
+								name: 'PCM',
+								value: 'pcm',
+							},
+						],
+						default: 'mp3',
+						description: 'The format of the audio output',
+					},
+					{
+						displayName: 'Speed',
+						name: 'speed',
+						type: 'number',
+						typeOptions: {
+							minValue: 0.25,
+							maxValue: 4.0,
+							numberPrecision: 2,
+						},
+						default: 1.0,
+						description: 'The speed of the generated audio. Select a value from 0.25 to 4.0.',
+					},
+				],
+			},
+			// Transcribe Parameters
+			{
+				displayName: 'Model',
+				name: 'transcribeModel',
+				type: 'string',
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['transcribe'],
+					},
+				},
+				default: 'openai/gpt-4o-mini-transcribe',
+				required: true,
+				description: 'ID of the transcription model to use (e.g., maia/whisper-1)',
+			},
+			{
+				displayName: 'Input Data Mode',
+				name: 'inputDataMode',
+				type: 'options',
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['transcribe'],
+					},
+				},
+				options: [
+					{
+						name: 'Binary File',
+						value: 'binaryData',
+						description: 'Audio file from previous node',
+					},
+					{
+						name: 'Audio URL',
+						value: 'url',
+						description: 'URL of the audio file',
+					},
+				],
+				default: 'binaryData',
+				description: 'How to provide the audio data',
+			},
+			{
+				displayName: 'Binary Property',
+				name: 'binaryProperty',
+				type: 'string',
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['transcribe'],
+						inputDataMode: ['binaryData'],
+					},
+				},
+				default: 'data',
+				required: true,
+				description: 'Name of the binary property containing the audio file',
+			},
+			{
+				displayName: 'Audio URL',
+				name: 'audioUrl',
+				type: 'string',
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['transcribe'],
+						inputDataMode: ['url'],
+					},
+				},
+				default: '',
+				required: true,
+				description: 'URL of the audio file to transcribe',
+			},
+			{
+				displayName: 'Additional Fields',
+				name: 'transcribeAdditionalFields',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
+				displayOptions: {
+					show: {
+						resource: ['audio'],
+						operation: ['transcribe'],
+					},
+				},
+				options: [
+					{
+						displayName: 'Language',
+						name: 'language',
+						type: 'string',
+						default: '',
+						placeholder: 'en',
+						description: 'The language of the input audio in ISO-639-1 format (e.g., en, es, fr)',
+					},
+					{
+						displayName: 'Prompt',
+						name: 'prompt',
+						type: 'string',
+						typeOptions: {
+							rows: 3,
+						},
+						default: '',
+						description: 'Optional text to guide the model\'s style or continue a previous audio segment',
+					},
+					{
+						displayName: 'Response Format',
+						name: 'response_format',
+						type: 'options',
+						options: [
+							{
+								name: 'JSON',
+								value: 'json',
+							},
+							{
+								name: 'Text',
+								value: 'text',
+							},
+							{
+								name: 'SRT',
+								value: 'srt',
+							},
+							{
+								name: 'VTT',
+								value: 'vtt',
+							},
+							{
+								name: 'Verbose JSON',
+								value: 'verbose_json',
+							},
+						],
+						default: 'json',
+						description: 'The format of the transcript output',
+					},
+					{
+						displayName: 'Temperature',
+						name: 'temperature',
+						type: 'number',
+						typeOptions: {
+							minValue: 0,
+							maxValue: 1,
+							numberPrecision: 2,
+						},
+						default: 0,
+						description: 'The sampling temperature between 0 and 1',
+					},
+				],
+			},
+		],
+	};
+
+	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
+		const items = this.getInputData();
+		const returnData: INodeExecutionData[] = [];
+		const resource = this.getNodeParameter('resource', 0) as string;
+		const operation = this.getNodeParameter('operation', 0) as string;
+
+		for (let i = 0; i < items.length; i++) {
+			try {
+				if (resource === 'chat') {
+					if (operation === 'messageModel') {
+						const model = this.getNodeParameter('model', i) as string;
+						const messagesData = this.getNodeParameter('messages', i) as IDataObject;
+						const additionalFields = this.getNodeParameter('additionalFields', i) as IDataObject;
+
+						// Format messages
+						const messages: IDataObject[] = [];
+						if (messagesData.messageValues) {
+							const messageValues = messagesData.messageValues as IDataObject[];
+							for (const message of messageValues) {
+								messages.push({
+									role: message.role,
+									content: message.content,
+								});
+							}
+						}
+
+						if (messages.length === 0) {
+							throw new NodeOperationError(
+								this.getNode(),
+								'At least one message is required',
+								{ itemIndex: i },
+							);
+						}
+
+						// Build request body
+						const body: IDataObject = {
+							model,
+							messages,
+						};
+
+						// Add additional fields
+						if (additionalFields.temperature !== undefined) {
+							body.temperature = additionalFields.temperature;
+						}
+						if (additionalFields.max_tokens !== undefined) {
+							body.max_tokens = additionalFields.max_tokens;
+						}
+						if (additionalFields.top_p !== undefined) {
+							body.top_p = additionalFields.top_p;
+						}
+						if (additionalFields.stream !== undefined) {
+							body.stream = additionalFields.stream;
+						}
+						if (additionalFields.stop) {
+							body.stop = (additionalFields.stop as string).split(',').map((s) => s.trim());
+						}
+						if (additionalFields.presence_penalty !== undefined) {
+							body.presence_penalty = additionalFields.presence_penalty;
+						}
+						if (additionalFields.frequency_penalty !== undefined) {
+							body.frequency_penalty = additionalFields.frequency_penalty;
+						}
+
+						// Make API request
+						const credentials = await this.getCredentials('maiaRouterApi');
+						const options = {
+							method: 'POST',
+							headers: {
+								'Authorization': `Bearer ${credentials.apiKey}`,
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify(body),
+							uri: 'https://router.maia.id/api/v1/chat/completions',
+							json: true,
+						};
+
+						const response = await this.helpers.request(options as IRequestOptions);
+
+						returnData.push({
+							json: response,
+							pairedItem: { item: i },
+						});
+					}
+				} else if (resource === 'audio') {
+					const credentials = await this.getCredentials('maiaRouterApi');
+
+					if (operation === 'textToSpeech') {
+						const model = this.getNodeParameter('ttsModel', i) as string;
+						const input = this.getNodeParameter('input', i) as string;
+						const voice = this.getNodeParameter('voice', i) as string;
+						const additionalFields = this.getNodeParameter('ttsAdditionalFields', i) as IDataObject;
+
+						// Build request body
+						const body: IDataObject = {
+							model,
+							input,
+							voice,
+						};
+
+						// Add additional fields
+						if (additionalFields.response_format !== undefined) {
+							body.response_format = additionalFields.response_format;
+						}
+						if (additionalFields.speed !== undefined) {
+							body.speed = additionalFields.speed;
+						}
+
+						// Make API request
+						const options = {
+							method: 'POST',
+							headers: {
+								'Authorization': `Bearer ${credentials.apiKey}`,
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify(body),
+							uri: 'https://router.maia.id/api/v1/audio/speech',
+							encoding: null, // Get response as buffer
+						};
+
+						const response = await this.helpers.request(options as IRequestOptions);
+
+						// Return audio as binary data
+						const binaryData = await this.helpers.prepareBinaryData(
+							Buffer.from(response as string),
+							`audio.${additionalFields.response_format || 'mp3'}`,
+							`audio/${additionalFields.response_format || 'mp3'}`,
+						);
+
+						returnData.push({
+							json: {
+								success: true,
+								model,
+								voice,
+								format: additionalFields.response_format || 'mp3',
+							},
+							binary: {
+								data: binaryData,
+							},
+							pairedItem: { item: i },
+						});
+					} else if (operation === 'transcribe') {
+						const model = this.getNodeParameter('transcribeModel', i) as string;
+						const inputDataMode = this.getNodeParameter('inputDataMode', i) as string;
+						const additionalFields = this.getNodeParameter('transcribeAdditionalFields', i) as IDataObject;
+
+						let formData: any = {};
+
+						// Handle audio input
+						if (inputDataMode === 'binaryData') {
+							const binaryPropertyName = this.getNodeParameter('binaryProperty', i) as string;
+							const binaryData = this.helpers.assertBinaryData(i, binaryPropertyName);
+
+							// Get binary data buffer
+							const binaryDataBuffer = await this.helpers.getBinaryDataBuffer(i, binaryPropertyName);
+
+							// Set up formData with proper file structure
+							formData = {
+								file: {
+									value: binaryDataBuffer,
+									options: {
+										filename: binaryData.fileName || 'audio.mp3',
+										contentType: binaryData.mimeType || 'audio/mpeg',
+									},
+								},
+								model: model,
+							};
+						} else if (inputDataMode === 'url') {
+							// For URL mode, download the file first then upload it
+							const audioUrl = this.getNodeParameter('audioUrl', i) as string;
+
+							const fileBuffer = await this.helpers.request({
+								method: 'GET',
+								uri: audioUrl,
+								encoding: null,
+							} as IRequestOptions);
+
+							formData = {
+								file: {
+									value: fileBuffer,
+									options: {
+										filename: 'audio.mp3',
+										contentType: 'audio/mpeg',
+									},
+								},
+								model: model,
+							};
+						}
+
+						// Add additional fields as strings
+						if (additionalFields.language) {
+							formData.language = additionalFields.language as string;
+						}
+						if (additionalFields.prompt) {
+							formData.prompt = additionalFields.prompt as string;
+						}
+						if (additionalFields.response_format) {
+							formData.response_format = additionalFields.response_format as string;
+						}
+						if (additionalFields.temperature !== undefined) {
+							formData.temperature = String(additionalFields.temperature);
+						}
+
+						// Make API request
+						const options = {
+							method: 'POST',
+							headers: {
+								'Authorization': `Bearer ${credentials.apiKey}`,
+							},
+							formData: formData,
+							uri: 'https://router.maia.id/api/v1/audio/transcriptions',
+							json: true,
+						};
+
+						const response = await this.helpers.request(options as IRequestOptions);
+
+						returnData.push({
+							json: response,
+							pairedItem: { item: i },
+						});
+					}
+				}
+			} catch (error) {
+				if (this.continueOnFail()) {
+					returnData.push({
+						json: {
+							error: (error as Error)?.message || 'Internal server error',
+						},
+						pairedItem: { item: i },
+					});
+					continue;
+				}
+				throw error;
+			}
+		}
+
+		return [returnData];
+	}
+}
